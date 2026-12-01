@@ -189,24 +189,6 @@ The tests check the parts that are easy to get wrong without noticing: label par
 - Single images only; smoke movement across video frames is not used.
 - Next: compare YOLOv8s, try `imgsz=960` for small distant smoke, and test on surveillance video.
 
-## 9. Use of AI tools
-
-<!-- Edit this section so it is accurate for you. -->
-
-I used Claude (Anthropic) as an assistant during this project. It helped me:
-
-- write the full-pipeline notebook (evaluation, confusion matrix, image-level metrics, training-time logging, resume logic, memory-safe settings)
-- convert the notebooks into the `wildfire` package, command-line scripts and unit tests
-- explain metrics and interpret training logs
-- draft this README
-
-How I checked its work:
-
-- Ran every cell myself in Colab and compared the outputs with Ultralytics' own reports (for example, the confusion-matrix counts and the per-class metrics).
-- Verified data paths, image counts and labels with my own checks before training.
-- Read the training log line by line. This caught a bug in the AI-written timing code, which logged an extra "epoch 51/50" row during the final validation; I fixed it by filtering the log to the real epochs.
-- [Write here which parts you did yourself, for example: the pilot notebook, finding the near-zero score and investigating it, choosing the dataset and model.]
-
 ## Citation
 
 Pedro Vinícius Almeida Borges de Venâncio, Adriano Chaves Lisboa, Adriano Vilela Barbosa. *An automatic fire detection system based on deep convolutional neural networks for low-power, resource-constrained devices.* Neural Computing and Applications, 2022.
