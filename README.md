@@ -26,7 +26,7 @@ Pilot figures are on the validation set.
 | mAP50 | 0.752 | **TBD** |
 | Smoke or fire images caught | 95.7% | **TBD** |
 | False-alarm rate | 2.8% | **TBD** |
-| Night subset: images caught | **TBD** | **TBD** |
+| Night subset: images caught | 99.3% | **TBD** |
 | Training time (50 epochs, T4) | 3.41 h | **TBD** |
 
 ---
@@ -153,7 +153,7 @@ Box-level recall (0.69) is lower than image-level recall (0.96) because an image
 
 **Why YOLO26n.** It is the newest Ultralytics model, the same nano size class as YOLOv8n (2.4 M vs 3.0 M parameters) and is designed for small objects, like a first wisp of smoke. Both models were trained with identical settings: 50 epochs, patience 15, image size 640, batch 16, seed 42, one Tesla T4.
 
-**Night test.** D-Fire has no day/night label, so test images with mean brightness below 60 (grey level, 0–255) are used as a low-light subset: **TBD** images (**TBD** smoke, **TBD** fire, **TBD** background).
+**Night test.** D-Fire has no day/night label, so test images with mean brightness below 60 (grey level, 0–255) are used as a low-light subset: 788 of 4,306 images (399 smoke, 527 fire, 229 background).
 
 | Metric | YOLOv8n | YOLO26n |
 | --- | --- | --- |
@@ -162,8 +162,8 @@ Box-level recall (0.69) is lower than image-level recall (0.96) because an image
 | Smoke / fire mAP50 | 0.813 / 0.690 | **TBD** / **TBD** |
 | Images caught (day test set) | 95.7% | **TBD** |
 | False-alarm rate (day test set) | 2.8% | **TBD** |
-| Images caught (night subset) | **TBD** | **TBD** |
-| False-alarm rate (night subset) | **TBD** | **TBD** |
+| Images caught (night subset) | 99.3% | **TBD** |
+| False-alarm rate (night subset) | 3.9% | **TBD** |
 | Speed (ms per image, T4) | **TBD** | **TBD** |
 | Epochs run / training time | 50 / 3.41 h | **TBD** / **TBD** |
 
@@ -179,6 +179,7 @@ Box-level recall (0.69) is lower than image-level recall (0.96) because an image
 │   ├── metrics.py            # detection confusion matrix, per-class and image-level (alarm) metrics
 │   ├── timing.py             # per-epoch time and memory log (Ultralytics callbacks) and summary
 │   ├── night.py              # image brightness and the night subset
+│   ├── stats.py              # Wilson intervals, McNemar test, operating curve
 │   └── plots.py              # confusion matrices, training-time and comparison charts
 ├── check_data.py             # step 1: write data.yaml, check every split
 ├── train.py                  # step 2: train, resume after a disconnect, retry on GPU out-of-memory
@@ -186,7 +187,9 @@ Box-level recall (0.69) is lower than image-level recall (0.96) because an image
 ├── training_time.py          # step 4: training-time summary and chart
 ├── night_test.py             # step 5: low-light subset test for one or more models
 ├── compare.py                # step 6: comparison table and chart across models
-├── tests/                    # 17 unit tests (pytest), no GPU or dataset needed
+├── make_figures.py           # step 7: paper figures (samples, qualitative, curves, PR)
+├── analysis.py               # step 8: confidence intervals, McNemar test, alarm operating curve
+├── tests/                    # 21 unit tests (pytest), no GPU or dataset needed
 ├── notebooks/                # Colab notebooks: pilot, full run, YOLO26n comparison
 ├── results/                  # charts and CSVs from the runs
 └── .github/workflows/        # runs the tests on every push
