@@ -78,3 +78,23 @@ def training_time_png(time_log, results, best_epoch, path):
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def comparison_png(table, path):
+    """Side-by-side bars for the metrics that matter for an alarm: caught, false alarms, mAP."""
+    cols = [c for c in ["fires_caught", "false_alarm_rate", "mAP50", "night_fires_caught"] if c in table]
+    labels = {"fires_caught": "Fires caught (recall)", "false_alarm_rate": "False alarm rate",
+              "mAP50": "mAP@0.5", "night_fires_caught": "Night: fires caught"}
+    fig, ax = plt.subplots(figsize=(1.8 * len(cols) + 2, 4))
+    width = 0.8 / len(table)
+    x = np.arange(len(cols))
+    for k, (name, row) in enumerate(table.iterrows()):
+        bars = ax.bar(x + k * width, [row[c] for c in cols], width, label=name)
+        ax.bar_label(bars, fmt="%.2f", fontsize=8)
+    ax.set_xticks(x + width * (len(table) - 1) / 2, [labels[c] for c in cols])
+    ax.set_ylim(0, 1.05)
+    ax.legend(frameon=False)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)

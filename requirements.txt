@@ -6,3 +6,5 @@ matplotlib
 pyyaml
 psutil
 pytest
+tabulate
+pillow

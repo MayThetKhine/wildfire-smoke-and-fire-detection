@@ -1,4 +1,4 @@
-# Wildfire Smoke and Fire Detection with YOLOv8
+# Wildfire Smoke and Fire Detection with YOLOv8n and YOLO26n
 
 An object detection model that finds **smoke** and **fire** in camera images, trained on the D-Fire dataset with YOLOv8n in Google Colab (free tier, Tesla T4 GPU).
 
@@ -18,6 +18,16 @@ An object detection model that finds **smoke** and **fire** in camera images, tr
 | mAP50-95 | 0.213 | **0.432** |
 
 Pilot figures are on the validation set.
+
+**YOLOv8n vs YOLO26n** (same data and settings, test set; alarm threshold 0.25). Details in [section 6](#6-yolov8n-vs-yolo26n-and-the-night-test).
+
+| | YOLOv8n | YOLO26n |
+| --- | --- | --- |
+| mAP50 | 0.752 | **TBD** |
+| Smoke or fire images caught | 95.7% | **TBD** |
+| False-alarm rate | 2.8% | **TBD** |
+| Night subset: images caught | **TBD** | **TBD** |
+| Training time (50 epochs, T4) | 3.41 h | **TBD** |
 
 ---
 
@@ -133,33 +143,62 @@ Box-level recall (0.69) is lower than image-level recall (0.96) because an image
 
 **Data issues found:** Ultralytics skipped 15 of the 4,306 test images (0.35%). Eleven could not be read from the read-only folder, and four have label coordinates outside the image (for example `1.0296875`, where the maximum is 1.0): labelling errors in the dataset itself.
 
-**Confusion matrix:** being regenerated at confidence 0.25. The first version was computed by this Ultralytics release at its evaluation threshold of 0.001, which counted tens of thousands of very low-confidence boxes as false alarms.
+**Confusion matrix** (detections at confidence 0.25, rows = true class, columns = predicted):
 
-## 6. Repository structure
+![Confusion matrix](results/confusion_matrix_test_counts.png)
+
+**TBD: one sentence on the main confusion.** Note: an earlier version was computed at Ultralytics' mAP threshold of 0.001, which counted tens of thousands of near-zero-confidence boxes as background false alarms. `evaluate.py` now re-runs validation at the alarm threshold for the matrix.
+
+## 6. YOLOv8n vs YOLO26n and the night test
+
+**Why YOLO26n.** It is the newest Ultralytics model, the same nano size class as YOLOv8n (2.4 M vs 3.0 M parameters) and is designed for small objects, like a first wisp of smoke. Both models were trained with identical settings: 50 epochs, patience 15, image size 640, batch 16, seed 42, one Tesla T4.
+
+**Night test.** D-Fire has no day/night label, so test images with mean brightness below 60 (grey level, 0–255) are used as a low-light subset: **TBD** images (**TBD** smoke, **TBD** fire, **TBD** background).
+
+| Metric | YOLOv8n | YOLO26n |
+| --- | --- | --- |
+| Parameters | 3.0 M | 2.4 M |
+| mAP50 / mAP50-95 | 0.752 / 0.432 | **TBD** / **TBD** |
+| Smoke / fire mAP50 | 0.813 / 0.690 | **TBD** / **TBD** |
+| Images caught (day test set) | 95.7% | **TBD** |
+| False-alarm rate (day test set) | 2.8% | **TBD** |
+| Images caught (night subset) | **TBD** | **TBD** |
+| False-alarm rate (night subset) | **TBD** | **TBD** |
+| Speed (ms per image, T4) | **TBD** | **TBD** |
+| Epochs run / training time | 50 / 3.41 h | **TBD** / **TBD** |
+
+![Comparison](results/comparison/comparison.png)
+
+**Key findings: TBD** (2–3 bullets: which model catches more fires, which has fewer false alarms, how much accuracy drops at night).
+
+## 7. Repository structure
 
 ```
 ├── wildfire/                 # Python package
 │   ├── data.py               # data.yaml, split checks, label reading, seeded random subset (the bug fix)
 │   ├── metrics.py            # detection confusion matrix, per-class and image-level (alarm) metrics
 │   ├── timing.py             # per-epoch time and memory log (Ultralytics callbacks) and summary
-│   └── plots.py              # confusion matrices and training-time charts
+│   ├── night.py              # image brightness and the night subset
+│   └── plots.py              # confusion matrices, training-time and comparison charts
 ├── check_data.py             # step 1: write data.yaml, check every split
 ├── train.py                  # step 2: train, resume after a disconnect, retry on GPU out-of-memory
 ├── evaluate.py               # step 3: test-set metrics, confusion matrix, alarm metrics, speed
 ├── training_time.py          # step 4: training-time summary and chart
-├── tests/                    # 15 unit tests (pytest), no GPU or dataset needed
-├── notebooks/                # the original Colab notebooks (pilot and full run)
+├── night_test.py             # step 5: low-light subset test for one or more models
+├── compare.py                # step 6: comparison table and chart across models
+├── tests/                    # 17 unit tests (pytest), no GPU or dataset needed
+├── notebooks/                # Colab notebooks: pilot, full run, YOLO26n comparison
 ├── results/                  # charts and CSVs from the runs
 └── .github/workflows/        # runs the tests on every push
 ```
 
-## 7. How to run
+## 8. How to run
 
 In Google Colab (Runtime → Change runtime type → **T4 GPU**):
 
 ```bash
-!git clone https://github.com/<your-username>/wildfire-smoke-fire-detection.git
-%cd wildfire-smoke-fire-detection
+!git clone https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection.git
+%cd wildfire-smoke-and-fire-detection
 !pip install -q -r requirements.txt
 
 from google.colab import drive; drive.mount('/content/drive')
@@ -173,7 +212,18 @@ RUNS = "/content/drive/MyDrive/wildfire_project/runs"   # on Drive, so a disconn
 
 - If Colab disconnects, run the same `train.py` command again: it resumes from `last.pt`.
 - Pilot on a random subset: `python train.py --data outputs/data.yaml --subset 2000 --epochs 5 --name pilot`
-- Other models for the comparison: `--model yolov8s.pt`, `--model yolov8m.pt`, `--model rtdetr-l.pt`.
+- YOLO26n comparison and night test (or run `notebooks/03_yolo26_comparison.ipynb` top to bottom):
+
+```bash
+!python train.py --data outputs/data.yaml --model yolo26n.pt --project $RUNS --name full_yolo26n
+!python evaluate.py --weights $RUNS/full_yolo26n/weights/best.pt --data outputs/data.yaml --out results/yolo26n
+!python night_test.py --data outputs/data.yaml --out results/night \
+    --weights yolov8n=$RUNS/full_yolov8n/weights/best.pt yolo26n=$RUNS/full_yolo26n/weights/best.pt
+!python compare.py --out results/comparison --night results/night/night_summary.csv \
+    --runs yolov8n=results/yolov8n:$RUNS/full_yolov8n yolo26n=results/yolo26n:$RUNS/full_yolo26n
+```
+
+- Other models: `--model yolov8s.pt`, `--model rtdetr-l.pt`.
 
 ### Tests
 
@@ -183,11 +233,12 @@ pytest -q
 
 The tests check the parts that are easy to get wrong without noticing: label parsing and split counts, that a missing split fails early, the confusion-matrix orientation, precision and recall computed by hand, alarm metrics with no division by zero, and the time log. Two are **regression tests for real bugs** found in this project: the `fraction` sampling bug (a random subset must contain smoke and fire images in the dataset's proportion), and an extra "epoch 51/50" row that the timing log wrote during the final validation.
 
-## 8. Limitations and next steps
+## 9. Limitations and next steps
 
 - Test images come from the same sources as the training images, so accuracy on a new camera network may be lower.
 - Single images only; smoke movement across video frames is not used.
-- Next: compare YOLOv8s, try `imgsz=960` for small distant smoke, and test on surveillance video.
+- The night subset uses brightness as a stand-in for time of day; it is not a true day/night label.
+- Next: test on real wildfire-camera sequences (FIgLib) to measure how many minutes after smoke appears the alarm is raised; compare a transformer detector (RF-DETR or RT-DETR); add thermal images for night detection; try `imgsz=960` for small distant smoke.
 
 ## Citation
 

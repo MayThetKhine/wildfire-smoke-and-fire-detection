@@ -48,8 +48,13 @@ def main():
     per_class.to_csv(out / f"metrics_per_class_{args.split}.csv")
     print(per_class.to_string())
 
-    # 2. Confusion matrix (rows = true, columns = predicted)
-    cm = detection_confusion(m.confusion_matrix.matrix)
+    # 2. Confusion matrix (rows = true, columns = predicted).
+    # model.val() above runs at conf=0.001 so mAP covers the full precision-recall curve, but a
+    # confusion matrix at that threshold counts thousands of low-confidence boxes as false alarms.
+    # Re-run validation at the alarm threshold just for the matrix.
+    m_cm = model.val(data=args.data, split=args.split, conf=args.conf, plots=True, project=str(out),
+                     name=f"confusion_{args.split}_conf{args.conf}", exist_ok=True)
+    cm = detection_confusion(m_cm.confusion_matrix.matrix)
     cm.to_csv(out / f"confusion_matrix_{args.split}.csv")
     confusion_matrix_png(cm, out / f"confusion_matrix_{args.split}_counts.png")
     confusion_matrix_png(cm, out / f"confusion_matrix_{args.split}_normalized.png", normalize=True)
