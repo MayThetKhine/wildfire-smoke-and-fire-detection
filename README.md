@@ -8,7 +8,7 @@
 
 *Self-defined project for ENGR 501: Deep and Reinforcement Learning for Engineers, The University of British Columbia, by May Thet Khine.*
 
-[Technical report (PDF)](report/Wildfire_Technical_Report_May_Thet_Khine.pdf) · [Comparison notebook](notebooks/03_yolo26_comparison.ipynb)
+[Comparison notebook](notebooks/03_yolo26_comparison.ipynb)
 
 ## Key results
 
