@@ -1,248 +1,138 @@
-# Wildfire Smoke and Fire Detection with YOLOv8n and YOLO26n
+# Wildfire Smoke and Fire Detection: YOLOv8n vs YOLO26n
 
-An object detection model that finds **smoke** and **fire** in camera images, trained on the D-Fire dataset with YOLOv8n in Google Colab (free tier, Tesla T4 GPU).
+[![tests](https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection/actions/workflows/tests.yml/badge.svg)](https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection/actions/workflows/tests.yml)
 
-**Test results on 4,306 images the model never saw:**
+Can a small object detector, trained on one cloud GPU, act as a reliable **first-look alarm** for wildfire cameras? This project trains and fairly compares two nano-size YOLO models on the D-Fire dataset (21,527 images), and tests them as an alarm, in low light and with proper statistics.
 
-| As an alarm system (is there smoke or fire in this image?) | Result |
-| --- | --- |
-| Smoke or fire images caught | **95.7%** (2,203 of 2,301) |
-| False alarms on images with no smoke or fire | **2.8%** (56 of 2,005) |
-| Speed | about 3–5 ms per image on a Tesla T4 |
+**May Thet Khine** · Self-defined Project, ENGR 501: Deep and Reinforcement Learning for Engineers · School of Engineering, The University of British Columbia
 
-| Box detection | Pilot (2,000 images, 5 epochs) | Full model (14,101 images, 50 epochs), test set |
-| --- | --- | --- |
-| Precision | 0.524 | **0.763** |
-| Recall | 0.474 | **0.690** |
-| mAP50 | 0.461 | **0.752** |
-| mAP50-95 | 0.213 | **0.432** |
+📄 [Technical report (PDF)](report/Wildfire_Technical_Report_May_Thet_Khine.pdf) · 📓 [Comparison notebook](notebooks/03_yolo26_comparison.ipynb)
 
-Pilot figures are on the validation set.
+## Key results
 
-**YOLOv8n vs YOLO26n** (same data and settings, test set; alarm threshold 0.25). Details in [section 6](#6-yolov8n-vs-yolo26n-and-the-night-test).
+Test set: 4,306 images never seen in training. Alarm = "at least one smoke or fire box with confidence ≥ 0.25". Ranges are 95% Wilson confidence intervals.
 
 | | YOLOv8n | YOLO26n |
 | --- | --- | --- |
-| mAP50 | 0.752 | **TBD** |
-| Smoke or fire images caught | 95.7% | **TBD** |
-| False-alarm rate | 2.8% | **TBD** |
-| Night subset: images caught | 99.3% | **TBD** |
-| Training time (50 epochs, T4) | 3.41 h | **TBD** |
+| mAP@0.5 / mAP@0.5:0.95 | 0.752 / 0.431 | **0.767 / 0.442** |
+| Smoke / fire mAP@0.5 | 0.815 / 0.690 | **0.826 / 0.708** |
+| Smoke or fire images caught | 95.7% (94.8–96.5) | 96.2% (95.4–96.9) |
+| **False alarms** (of 2,005 background images) | 2.8% (56 images) | **1.7% (35 images)** |
+| Night subset (788 images): caught | 99.3% | 99.5% |
+| **Night subset: false alarms** (of 229) | 3.9% (9) | **0.9% (2)** |
+| Speed on a Tesla T4 (full pipeline) | 3.9 ms/image | 3.9 ms/image |
+| Parameters / GFLOPs | 3.1 M / 8.6 | **2.4 M / 5.4** |
+| Training (50 epochs, T4) | 3.41 h | 3.75 h |
 
----
+- **YOLO26n raises about a third fewer false alarms** while catching a similar share of fires. On paired per-image results, 84 images are right only for YOLO26n and 52 only for YOLOv8n: **exact McNemar p = 0.0076**, significant at the 5% level.
+- At a stricter setting (≤ 1% false alarms), YOLO26n still catches **91.7%** of smoke/fire images vs **86.6%** for YOLOv8n.
+- Both models are equally fast on the T4; YOLO26n is 24% smaller.
+- Honest limits: both miss tiny distant smoke, and at night YOLO26n misses slightly more smoke (26 vs 20 of 399).
+
+![Qualitative comparison](results/qualitative.png)
+
+*Rows: daytime fire, tiny distant smoke (both models miss it), low light, background (a cloud triggers a weak smoke box). Columns: ground truth, YOLOv8n, YOLO26n.*
 
 ## 1. Problem
 
-**Why this project.** I moved to Canada from Myanmar in January 2026. In my first summer in the Okanagan Valley, the [Bradley Creek wildfire](https://www.cp24.com/news/canada/2026/08/05/it-looked-like-a-war-zone-okanagan-chief-describes-devastation-after-bc-wildfire/) near Vernon destroyed about 230 homes, and the [Bald Range fire](https://en.wikipedia.org/wiki/Bald_Range_fire) near Summerland burned 5,000 hectares within three hours of being noticed. British Columbia is already [expanding a smoke-detection camera network](https://news.gov.bc.ca/releases/2025FOR0024-000562); this project explores the AI that such cameras need.
+The first minutes of a wildfire decide whether it stays small. Camera networks already watch many forests, but no one can inspect every image from every camera, every minute. A detector can take that first look and point a human operator to the few images that need attention.
 
-Wildfires spread fast, and the first minutes decide whether a fire stays small. Cameras already watch many forests, but people cannot watch every feed all day. This project trains a detector that draws a box around smoke or fire in each image, so a system can raise an alert automatically.
-
-For early warning, **missed fires** (false negatives) are the most costly error, but too many **false alarms** (false positives) make operators ignore the system. The evaluation therefore measures both.
+For an alarm, **missed fires** are the costliest error, but **false alarms** make people stop trusting the system. So both are measured.
 
 ## 2. Data
 
-[D-Fire dataset](https://github.com/gaiasd/DFireDataset) (Venâncio et al., 2022), using its ready-to-use [Kaggle copy](https://www.kaggle.com/datasets/sayedgamal99/smoke-fire-detection-yolo).
-
-- 21,527 images from surveillance cameras, the web and public wildfire datasets
-- YOLO-format labels: one line per box, `class x_center y_center width height`, normalized to 0–1
-- Classes: `0 = smoke`, `1 = fire`
-- About 46% of images are background (no smoke or fire)
+[D-Fire](https://github.com/gaiasd/DFireDataset) (Venâncio et al., 2022), via its [Kaggle copy](https://www.kaggle.com/datasets/sayedgamal99/smoke-fire-detection-yolo). Classes: `0 = smoke`, `1 = fire`. About 46% of images are background.
 
 | Split | Images | Used for |
 | --- | --- | --- |
-| Train | 14,122 (14,101 readable) | learning |
-| Validation | 3,099 (3,094 readable) | choosing the best epoch, early stopping |
-| Test | 4,306 | final evaluation only, never seen in training |
+| Train | 14,122 | learning |
+| Validation | 3,099 | best epoch, early stopping |
+| Test | 4,306 | final evaluation only |
 
-**Data checks before training:** the original `data.yaml` points to the uploader's machine and the Kaggle folder is read-only, so a new YAML is written with the correct paths. A script then confirms every split folder exists with the expected image count, and a visual check draws the ground-truth boxes on random images to confirm class 0 sits on smoke and class 1 on fire.
+**Night subset.** D-Fire has no day/night label, so test images with mean grey level < 60 (of 255) form a low-light subset: 788 images (399 smoke, 527 fire, 229 background).
 
-**Note:** Ultralytics skipped 21 train and 5 validation images as "corrupt". It tried to repair their JPEG data but could not write to the read-only folder. That is 26 of about 17,200 images (0.15%), so the effect on results is negligible.
+## 3. Method
 
-## 3. The sampling bug and the fix
+**Models.** Both are nano-size, COCO-pretrained, one-stage detectors.
+- **YOLOv8n:** anchor-free, box regression with Distribution Focal Loss (DFL), duplicate boxes removed by non-maximum suppression (NMS).
+- **YOLO26n:** removes DFL and is trained end-to-end without NMS. It adds ProgLoss, STAL (small-target-aware label assignment, relevant for early smoke) and the MuSGD optimizer.
 
-**Symptom.** The first pilot run used `fraction=0.05` to train quickly on 5% of the data. After 3 epochs, mAP50 was **0.0007**: the model had learned nothing.
+**Fair comparison.** Same splits, pre-training, 50 epochs (patience 15), image size 640, batch 16, seed 42, one Tesla T4 in Google Colab, same evaluation code and threshold. Checkpoints are saved to Google Drive every epoch, so a disconnect resumes from `last.pt`. (YOLO26n's free GPU quota ran out at epoch 48; it resumed on a paid T4, the same hardware.)
 
-**Investigation.** The pipeline itself ran without errors, so the result, not the code, was the clue. The training log showed the selected subset was **706 images, 704 of them background**. Only 2 images had any smoke or fire to learn from.
+**Evaluation.**
+- Box level: precision, recall, mAP@0.5, mAP@0.5:0.95, confusion matrix at confidence 0.25
+- Image level (alarm): caught, false-alarm rate, Wilson 95% intervals
+- Paired comparison: exact McNemar test on per-image correctness
+- Operating curve: alarm threshold swept 0.25 → 0.95, to see the trade-off without re-running the models
 
-**Root cause.** Ultralytics' `fraction` argument takes the **first** N% of the file list, not a random sample. In this dataset the files are sorted by name, and the first files are almost all background images.
+## 4. Results
 
-**Fix.** Draw a random sample with a fixed seed and pass YOLO a text file of image paths:
+**Confusion matrix (YOLOv8n, test, conf 0.25).** Smoke and fire are almost never confused with each other (8 and 13 boxes). The errors are object vs background. YOLO26n has fewer errors in every background cell (e.g. 481 vs 621 false smoke boxes).
 
-```python
-random.seed(42)                                   # reproducible
-files = sorted(os.listdir(f"{base}/train/images"))
-subset = random.sample(files, 2000)
-with open("/content/train_subset.txt", "w") as f:
-    for name in subset:
-        f.write(f"{base}/train/images/{name}\n")
-# data.yaml: train: /content/train_subset.txt
-```
+<img src="results/confusion_matrix_test_counts.png" width="420">
 
-**Verification.** The new log showed 1,997 images with 917 backgrounds (46%, matching the full dataset), and mAP50 rose to **0.461** after 5 epochs. The full run then trains on all images, so it does not need `fraction` at all.
+**Training curves.** YOLO26n leads from about epoch 5, and both level off after epoch 40, so 50 epochs was enough. (The loss values aren't comparable across models: they use different box losses.)
 
-**Lesson.** A pipeline that runs without errors can still be wrong. Checking the data the model actually received exposed the bug.
+![Training curves](results/curves.png)
 
-## 4. Full training
+**Alarm operating curve.** Higher and further left is better. YOLO26n is ahead except at extremely strict settings (< 0.3% false alarms).
 
-```python
-model = YOLO("yolov8n.pt")            # COCO-pretrained, 3.0 M parameters
-model.train(data=DATA_YAML, epochs=50, patience=15, imgsz=640, batch=16,
-            workers=2, cache=False, amp=True, seed=42,
-            project=f"{PROJECT}/runs", name="full_yolov8n")
-```
+<img src="results/operating_curve.png" width="480">
 
-| Decision | Reason |
-| --- | --- |
-| YOLOv8n | smallest, fastest YOLOv8; trains on a free GPU and suits low-cost cameras |
-| 50 epochs, patience 15 | enough to converge; early-stops if validation stops improving |
-| `cache=False`, `workers=2`, `amp=True` | keeps memory inside free-Colab limits |
-| `seed=42` | reproducible run |
-| Output saved to Google Drive | Colab deletes `/content` on disconnect; training **resumes from `last.pt`** automatically |
+## 5. Two bugs caught by sanity checks
 
-**Training time and resources** (logged every epoch with Ultralytics callbacks):
+1. **The pilot "worked" but learned nothing** (mAP 0.0007). Ultralytics' `fraction=0.05` takes the *first* 5% of files, and D-Fire's first files are almost all background: 704 of 706 images. The fix was a seeded random sample, and mAP rose to 0.461. A regression test now guards it.
+2. **Identical night results for two different models.** A file search matched the YOLO26n weights for both models. The notebook now uses explicit weight paths and prints them.
 
-- Total: **3.41 hours** for 50 epochs, about **4.1 min per epoch** (3.9 min for the last 10, when mosaic augmentation turns off)
-- Peak GPU memory: **3.2 GB** of 15 GB; system RAM about 43%
-- Validation mAP50 by epoch: 0.599 (10), 0.700 (20), 0.742 (30), 0.764 (40), 0.765 (50). It levelled off after about epoch 40, so more epochs would add little.
+The lesson: a pipeline can run without errors and still be wrong. Check that results are plausible.
 
-## 5. Results
-
-### Validation set (from training)
-
-| Class | Precision | Recall | mAP50 | mAP50-95 |
-| --- | --- | --- | --- | --- |
-| all | 0.775 | 0.696 | 0.766 | 0.449 |
-| smoke | 0.817 | 0.761 | 0.822 | 0.514 |
-| fire | 0.732 | 0.631 | 0.710 | 0.384 |
-
-Smoke scores higher than fire: fire boxes are often small and numerous, so more of them are missed.
-
-**Speed:** 3.4 ms per image during training validation and 5.0 ms in the test run, on a Tesla T4: about 200–290 FPS, well above real-time video (30 FPS). Speed varies between Colab sessions.
-
-### Test set (4,306 held-out images)
-
-The test images were never used for training or for choosing the best epoch.
-
-| Class | Precision | Recall | F1 | mAP50 | mAP50-95 |
-| --- | --- | --- | --- | --- | --- |
-| all | 0.763 | 0.690 | 0.725 | 0.752 | 0.432 |
-| smoke | 0.805 | 0.768 | 0.786 | 0.813 | 0.502 |
-| fire | 0.720 | 0.612 | 0.662 | 0.690 | 0.362 |
-
-Test mAP50 (0.752) is close to validation (0.766), so the model did not overfit to the validation set. It is also in line with a [publicly released YOLOv8n trained on D-Fire](https://huggingface.co/rabahdev/fire-smoke-yolov8n), whose model card reports 0.754 on the same test split.
-
-**Image level** (an image counts as flagged if the model draws at least one box with confidence ≥ 0.25):
-
-| Task | TP | FP | FN | TN | Precision | Recall | False-alarm rate | Miss rate |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Smoke | 1,949 | 93 | 132 | 2,132 | 0.954 | 0.937 | 4.2% | 6.3% |
-| Fire | 1,038 | 50 | 77 | 3,141 | 0.954 | 0.931 | 1.6% | 6.9% |
-| **Any (alarm)** | **2,203** | **56** | **98** | **1,949** | **0.975** | **0.957** | **2.8%** | **4.3%** |
-
-Box-level recall (0.69) is lower than image-level recall (0.96) because an image often contains several fire boxes, and finding one of them is enough to raise the alarm.
-
-**Data issues found:** Ultralytics skipped 15 of the 4,306 test images (0.35%). Eleven could not be read from the read-only folder, and four have label coordinates outside the image (for example `1.0296875`, where the maximum is 1.0): labelling errors in the dataset itself.
-
-**Confusion matrix** (detections at confidence 0.25, rows = true class, columns = predicted):
-
-![Confusion matrix](results/confusion_matrix_test_counts.png)
-
-**TBD: one sentence on the main confusion.** Note: an earlier version was computed at Ultralytics' mAP threshold of 0.001, which counted tens of thousands of near-zero-confidence boxes as background false alarms. `evaluate.py` now re-runs validation at the alarm threshold for the matrix.
-
-## 6. YOLOv8n vs YOLO26n and the night test
-
-**Why YOLO26n.** It is the newest Ultralytics model, the same nano size class as YOLOv8n (2.4 M vs 3.0 M parameters) and is designed for small objects, like a first wisp of smoke. Both models were trained with identical settings: 50 epochs, patience 15, image size 640, batch 16, seed 42, one Tesla T4.
-
-**Night test.** D-Fire has no day/night label, so test images with mean brightness below 60 (grey level, 0–255) are used as a low-light subset: 788 of 4,306 images (399 smoke, 527 fire, 229 background).
-
-| Metric | YOLOv8n | YOLO26n |
-| --- | --- | --- |
-| Parameters | 3.0 M | 2.4 M |
-| mAP50 / mAP50-95 | 0.752 / 0.432 | **TBD** / **TBD** |
-| Smoke / fire mAP50 | 0.813 / 0.690 | **TBD** / **TBD** |
-| Images caught (day test set) | 95.7% | **TBD** |
-| False-alarm rate (day test set) | 2.8% | **TBD** |
-| Images caught (night subset) | 99.3% | **TBD** |
-| False-alarm rate (night subset) | 3.9% | **TBD** |
-| Speed (ms per image, T4) | **TBD** | **TBD** |
-| Epochs run / training time | 50 / 3.41 h | **TBD** / **TBD** |
-
-![Comparison](results/comparison/comparison.png)
-
-**Key findings: TBD** (2–3 bullets: which model catches more fires, which has fewer false alarms, how much accuracy drops at night).
-
-## 7. Repository structure
+## 6. Repository structure
 
 ```
-├── wildfire/                 # Python package
-│   ├── data.py               # data.yaml, split checks, label reading, seeded random subset (the bug fix)
-│   ├── metrics.py            # detection confusion matrix, per-class and image-level (alarm) metrics
-│   ├── timing.py             # per-epoch time and memory log (Ultralytics callbacks) and summary
-│   ├── night.py              # image brightness and the night subset
-│   ├── stats.py              # Wilson intervals, McNemar test, operating curve
-│   └── plots.py              # confusion matrices, training-time and comparison charts
-├── check_data.py             # step 1: write data.yaml, check every split
-├── train.py                  # step 2: train, resume after a disconnect, retry on GPU out-of-memory
-├── evaluate.py               # step 3: test-set metrics, confusion matrix, alarm metrics, speed
-├── training_time.py          # step 4: training-time summary and chart
-├── night_test.py             # step 5: low-light subset test for one or more models
-├── compare.py                # step 6: comparison table and chart across models
-├── make_figures.py           # step 7: paper figures (samples, qualitative, curves, PR)
-├── analysis.py               # step 8: confidence intervals, McNemar test, alarm operating curve
-├── tests/                    # 21 unit tests (pytest), no GPU or dataset needed
-├── notebooks/                # Colab notebooks: pilot, full run, YOLO26n comparison
-├── results/                  # charts and CSVs from the runs
-└── .github/workflows/        # runs the tests on every push
+├── wildfire/            # Python package: data, metrics, timing, night subset, statistics, plots
+├── check_data.py        # 1. download data, write data.yaml, check splits
+├── train.py             # 2. train (resumes after disconnect, retries on GPU out-of-memory)
+├── evaluate.py          # 3. test metrics, confusion matrix, alarm metrics, speed
+├── night_test.py        # 4. low-light subset test
+├── compare.py           # 5. comparison table across models
+├── analysis.py          # 6. Wilson intervals, McNemar test, operating curve
+├── make_figures.py      # 7. report figures
+├── training_time.py     #    training-time summary
+├── notebooks/           # 01 pilot, 02 YOLOv8n full run, 03 YOLO26n comparison
+├── report/              # technical report (LaTeX source + PDF)
+├── results/             # figures from the runs
+└── tests/               # 21 unit tests, run on every push by GitHub Actions
 ```
 
-## 8. How to run
+## 7. How to run
 
-In Google Colab (Runtime → Change runtime type → **T4 GPU**):
+Open [`notebooks/03_yolo26_comparison.ipynb`](notebooks/03_yolo26_comparison.ipynb) in Google Colab with a **T4 GPU** and run the steps top to bottom. Or from the command line:
 
 ```bash
-!git clone https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection.git
-%cd wildfire-smoke-and-fire-detection
-!pip install -q -r requirements.txt
+git clone https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection.git
+cd wildfire-smoke-and-fire-detection && pip install -r requirements.txt
+RUNS=/content/drive/MyDrive/wildfire_project/runs     # on Drive, so a disconnect loses nothing
 
-from google.colab import drive; drive.mount('/content/drive')
-RUNS = "/content/drive/MyDrive/wildfire_project/runs"   # on Drive, so a disconnect loses nothing
-
-!python check_data.py --download --out outputs
-!python train.py --data outputs/data.yaml --model yolov8n.pt --epochs 50 --project $RUNS
-!python evaluate.py --weights $RUNS/full_yolov8n/weights/best.pt --data outputs/data.yaml --out results
-!python training_time.py --run $RUNS/full_yolov8n --epochs 50 --out results
-```
-
-- If Colab disconnects, run the same `train.py` command again: it resumes from `last.pt`.
-- Pilot on a random subset: `python train.py --data outputs/data.yaml --subset 2000 --epochs 5 --name pilot`
-- YOLO26n comparison and night test (or run `notebooks/03_yolo26_comparison.ipynb` top to bottom):
-
-```bash
-!python train.py --data outputs/data.yaml --model yolo26n.pt --project $RUNS --name full_yolo26n
-!python evaluate.py --weights $RUNS/full_yolo26n/weights/best.pt --data outputs/data.yaml --out results/yolo26n
-!python night_test.py --data outputs/data.yaml --out results/night \
+python check_data.py --download --out outputs
+python train.py --data outputs/data.yaml --model yolov8n.pt --project $RUNS --name full_yolov8n
+python train.py --data outputs/data.yaml --model yolo26n.pt --project $RUNS --name full_yolo26n
+python evaluate.py --weights $RUNS/full_yolo26n/weights/best.pt --data outputs/data.yaml --out results/yolo26n
+python night_test.py --data outputs/data.yaml --out results/night \
     --weights yolov8n=$RUNS/full_yolov8n/weights/best.pt yolo26n=$RUNS/full_yolo26n/weights/best.pt
-!python compare.py --out results/comparison --night results/night/night_summary.csv \
-    --runs yolov8n=results/yolov8n:$RUNS/full_yolov8n yolo26n=results/yolo26n:$RUNS/full_yolo26n
+python analysis.py --out results/analysis \
+    --preds yolov8n=results/yolov8n/image_level_predictions_test.csv yolo26n=results/yolo26n/image_level_predictions_test.csv
 ```
 
-- Other models: `--model yolov8s.pt`, `--model rtdetr-l.pt`.
+**Tests:** `pytest -q` (no GPU or dataset needed). They cover label parsing, the confusion-matrix orientation, metrics checked against hand calculations, the statistics, and regression tests for the bugs above.
 
-### Tests
+## 8. Limitations and next steps
 
-```bash
-pytest -q
-```
-
-The tests check the parts that are easy to get wrong without noticing: label parsing and split counts, that a missing split fails early, the confusion-matrix orientation, precision and recall computed by hand, alarm metrics with no division by zero, and the time log. Two are **regression tests for real bugs** found in this project: the `fraction` sampling bug (a random subset must contain smoke and fire images in the dataset's proportion), and an extra "epoch 51/50" row that the timing log wrote during the final validation.
-
-## 9. Limitations and next steps
-
-- Test images come from the same sources as the training images, so accuracy on a new camera network may be lower.
-- Single images only; smoke movement across video frames is not used.
-- The night subset uses brightness as a stand-in for time of day; it is not a true day/night label.
-- Next: test on real wildfire-camera sequences (FIgLib) to measure how many minutes after smoke appears the alarm is raised; compare a transformer detector (RF-DETR or RT-DETR); add thermal images for night detection; try `imgsz=960` for small distant smoke.
+- Test images come from the same sources as training images, so a new camera network will likely score lower.
+- One training run per model (seed 42); the intervals cover test sampling, not training randomness.
+- "Night" is a brightness proxy, and dark images mostly show bright flames, not faint night smoke.
+- Single images only; smoke motion across frames isn't used.
+- **Next:** test on real camera sequences (FIgLib) to measure minutes-to-alarm, compare a transformer detector (RF-DETR), add thermal images for night, and try several seeds.
 
 ## Citation
 
-Pedro Vinícius Almeida Borges de Venâncio, Adriano Chaves Lisboa, Adriano Vilela Barbosa. *An automatic fire detection system based on deep convolutional neural networks for low-power, resource-constrained devices.* Neural Computing and Applications, 2022.
+Venâncio, Lisboa, Barbosa. *An automatic fire detection system based on deep convolutional neural networks for low-power, resource-constrained devices.* Neural Computing and Applications, 2022.

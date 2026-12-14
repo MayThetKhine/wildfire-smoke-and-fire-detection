@@ -1,0 +1,321 @@
+% Technical report: Wildfire Smoke and Fire Detection (ENGR 501)
+% Compiles with pdflatex on Overleaf or locally. Two-column, IEEE-like layout.
+% Numbers marked \TBD{} come from notebooks/03_yolo26_comparison.ipynb: replace them, then
+% delete the \TBD definition below to make sure none are left (the file will then fail to compile
+% if one was missed).
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[margin=0.75in,columnsep=0.25in]{geometry}
+\usepackage{mathptmx}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\definecolor{ember}{HTML}{C2410C}
+\definecolor{ash}{HTML}{F1EEEC}
+\definecolor{ink}{HTML}{1C1917}
+\usepackage{titlesec}
+
+\titleformat{\section}{\normalfont\large\bfseries\scshape}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.2ex plus .5ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1ex plus .5ex}{0.5ex}
+\setlength{\parskip}{0pt}
+\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.8}\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}\renewcommand{\dbltopfraction}{0.9}\setcounter{topnumber}{3}\setcounter{totalnumber}{5}
+
+\newcommand{\TBD}[1][TBD]{\textcolor{red}{\textbf{[#1]}}}
+% Shows a figure if the file is in the project folder, otherwise a labelled box.
+\newcommand{\fig}[2]{\IfFileExists{#1}{\includegraphics[width=#2]{#1}}{\fbox{\parbox[c][5cm][c]{\dimexpr#2-2\fboxsep-2\fboxrule\relax}{\centering\small upload \texttt{\detokenize{#1}}}}}}
+
+\title{\vspace{-1.2em}\Large\bfseries Wildfire Smoke and Fire Detection from Camera Images\\
+\large with Lightweight YOLO Detectors}
+\author{May Thet Khine\\
+\small Self-defined Project, ENGR 501: Deep and Reinforcement Learning for Engineers\\
+\small School of Engineering, The University of British Columbia\\
+\small \url{https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection}}
+\date{\vspace{-2em}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+The first minutes of a wildfire matter most: a small fire is easy to contain, but one spotted hours later can force thousands of people from their homes. Camera networks now watch many forests, yet no one can inspect every image from every camera, every minute. We ask whether a lightweight object detector, trained on a single low-cost cloud GPU, can take that first look and act as a reliable smoke and fire alarm. A YOLOv8n model (3.1\,M parameters) was trained on the D-Fire dataset (21,527 images) on a single Tesla T4 GPU in Google Colab in 3.41 hours. On 4,306 held-out test images it reaches mAP@0.5 of 0.752. Used as an alarm (``is there smoke or fire in this image?''), it flags 95.7\% of smoke or fire images with a false-alarm rate of 2.8\%, at about 4\,ms per image. We describe a data-sampling bug that silently produced a near-zero score in the pilot run and how it was found and fixed. Under identical settings, the newer, smaller YOLO26n reaches mAP@0.5 of 0.767 and cuts false alarms from 2.8\% to 1.7\% (35 vs.\ 56 background images) while catching a similar share of fires (96.2\%; paired McNemar test $p=0.008$); on the 788 darkest test images its false alarms fall from 9 to 2. Results are on a curated image dataset; testing on real wildfire-camera sequences is the main next step.
+\end{abstract}
+
+\section{Introduction}
+Wildfires grow quickly. In August 2026 the Bald Range fire near Summerland, British Columbia, burned about 5,000 hectares in three hours, and wildfires in the Okanagan forced more than 18,000 people from their homes~\cite{globalnews2026}. A fire that is noticed in its first minutes is far easier to contain than one noticed hours later.
+
+Many regions now place cameras on towers and mountaintops for this reason, and British Columbia is expanding such a network. The bottleneck is no longer the camera; it is the attention needed to check every image, every minute, from every camera. Computer vision can do that first check and point a human operator to the few images that matter.
+
+This project builds that first check and asks three questions:
+\textbf{RQ1:} How well does a lightweight detector, trained on one low-cost cloud GPU, work as a smoke and fire alarm?
+\textbf{RQ2:} Is the newest nano model, YOLO26n, better than YOLOv8n under identical training?
+\textbf{RQ3:} How do both behave in low light?
+Our contributions are:
+\begin{itemize}\setlength\itemsep{0pt}
+\item A reproducible pipeline (Python package, scripts, 21 unit tests, continuous integration) that trains and evaluates YOLO detectors for two classes, \emph{smoke} and \emph{fire}, on a single cloud GPU (Google Colab) with automatic resume after disconnects.
+\item An evaluation designed for an alarm system: besides box-level mAP, we score each image as a yes/no alarm and report both the share of fires caught and the false-alarm rate, plus training time and inference speed.
+\item A documented sampling bug in the pilot, its root cause, and the fix.
+\item A controlled comparison of YOLOv8n and YOLO26n, and a low-light (night) robustness test.
+\end{itemize}
+
+\section{Related Work}
+\textbf{Early methods.} Classical smoke and fire detectors used hand-crafted colour, texture and motion cues. They are cheap but confuse fire with sunsets or red objects and smoke with clouds, fog and dust.
+
+\textbf{CNN object detectors.} One-stage detectors in the YOLO family~\cite{redmon2016yolo} predict boxes in a single pass and run in real time on modest hardware. Ultralytics YOLOv8~\cite{yolov8} is widely used for custom detection; YOLO26~\cite{yolo26} is the newest release and targets small objects and edge deployment. Ven\^ancio \emph{et al.}~\cite{dfire} introduced D-Fire, a 21,527-image smoke and fire dataset, and showed that small YOLO models can run on low-power devices.
+
+\textbf{Comparisons of lightweight YOLO models.} Choi \emph{et al.}~\cite{choi2026scenario} trained lightweight variants of ten YOLO generations (v3 to YOLO26) on five fire scenarios with identical splits. YOLO26 had the highest mean mAP@0.5 (0.872), but no single model was best in every scenario, wildland fires gave the lowest scores, and small objects were hardest for all models; they argue that scenario-wise evaluation reveals weaknesses that one overall score hides. Shan \emph{et al.}~\cite{shan2026fsd} used YOLO26n as the baseline for FSD-YOLO26, adding modules for small flames and diffuse smoke, and improved mAP@0.5 by 3.6 to 4.8 points on three forest fire datasets including D-Fire. Both studies motivate our choice of YOLO26n as the challenger. Their scenarios are defined by setting (for example indoor, wildland or vehicle fires) rather than by lighting, and neither reports results separately for low light; we therefore add a day vs.\ low-light comparison.
+
+\textbf{Transformer detectors.} DETR~\cite{carion2020detr} treats detection as set prediction with a transformer. RT-DETR~\cite{zhao2024rtdetr} made this real-time, and RF-DETR~\cite{robinson2025rfdetr} adds a pre-trained DINOv2 backbone and reports 48.0 AP on COCO for its nano model. Because transformers attend to the whole image, they may better separate smoke from clouds, at a higher compute cost.
+
+\textbf{Camera-network datasets and systems.} FIgLib~\cite{dewangan2022figlib} provides 24,800 images from 315 fires seen by fixed mountaintop cameras in Southern California, sampled about once per minute from 40 minutes before to 40 minutes after ignition; its SmokeyNet model uses the time sequence and is scored by time-to-detection. PyroNear~\cite{lostanlen2024pyronear} released a large web-scraped benchmark of smoke plumes from camera networks. FLAME~3~\cite{hopkins2024flame3} pairs drone RGB images with radiometric thermal images of prescribed burns.
+
+\textbf{Gap.} Many studies report box mAP only. For an alarm, the operating question is different: how many fires are caught, and how often does it cry wolf? We report both, together with the training time and cost on a single cloud GPU, and test the effect of low light.
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  node distance=0.45cm and 0.42cm,
+  box/.style={draw=ink!60, fill=ash, rounded corners=3pt, align=center, font=\scriptsize, minimum height=1.55cm, text width=2.3cm, inner sep=3pt},
+  hot/.style={box, draw=ember, fill=ember!12},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, draw=ink!70}]
+\node[box] (data) {\textbf{D-Fire}\\21,527 images\\smoke, fire,\\46\% background};
+\node[box, right=of data] (check) {\textbf{Data checks}\\new data.yaml\\split counts\\unreadable files};
+\node[hot, right=of check] (sample) {\textbf{Seeded sampling}\\pilot bug fix:\\random subset,\\seed 42};
+\node[box, right=of sample, text width=2.5cm] (train) {\textbf{Train (same settings)}\\YOLOv8n vs.\ YOLO26n\\50 epochs, 640 px\\batch 16, one T4};
+\node[box, right=of train, text width=2.5cm] (eval) {\textbf{Evaluate (test set)}\\box mAP, confusion\\alarm: caught, false\\night subset, speed};
+\node[hot, right=of eval, text width=2.1cm] (out) {\textbf{Alarm}\\operator checks\\flagged images};
+\draw[arr] (data) -- (check); \draw[arr] (check) -- (sample); \draw[arr] (sample) -- (train);
+\draw[arr] (train) -- (eval); \draw[arr] (eval) -- (out);
+\node[font=\scriptsize\itshape, text=ink!70, below=0.12cm of train] {epoch time, GPU memory logged by callbacks};
+\end{tikzpicture}
+\caption{Overview of the pipeline. Highlighted: the sampling fix found in the pilot run, and the intended use of the model as a first-pass alarm that points a human operator to flagged images.}
+\label{fig:pipeline}
+\end{figure*}
+
+\section{Methods}
+\subsection{Dataset}
+We use D-Fire~\cite{dfire} through its ready-to-use Kaggle copy. Labels are YOLO boxes for two classes (0 = smoke, 1 = fire); about 46\% of images are background (no smoke or fire), which is important for measuring false alarms. Table~\ref{tab:data} shows the splits. The test split was never used for training or model selection.
+
+\begin{table}[!t]
+\centering\small
+\caption{D-Fire splits used in this work.}
+\label{tab:data}
+\begin{tabular}{lrl}
+\toprule
+Split & Images & Use \\
+\midrule
+Train & 14,122 & learning \\
+Validation & 3,099 & best epoch, early stopping \\
+Test & 4,306 & final evaluation only \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\textbf{Data checks.} Before any GPU time is spent, a script writes a fresh \texttt{data.yaml} (the shipped one points to the uploader's machine), confirms every split exists, and counts images, boxes per class and background share. Ultralytics skipped 26 of about 17,200 train/validation images (0.15\%) and 15 of 4,306 test images (0.35\%) as unreadable or with box coordinates outside the image; the effect on results is negligible.
+
+\subsection{Pilot run and the sampling bug}
+To check the pipeline quickly, the first pilot trained on 5\% of the data using Ultralytics' \texttt{fraction=0.05}. After 3 epochs mAP@0.5 was 0.0007. The code ran without errors, so we inspected the data the model actually received: the subset had 706 images, 704 of them background. \texttt{fraction} takes the \emph{first} part of the file list, and D-Fire's first files (sorted by name) are almost all background. We replaced it with a seeded random sample of 2,000 images passed as a file list. The new subset had 46\% background, matching the full dataset, and mAP@0.5 rose to 0.461 after 5 epochs. The lesson is that a pipeline can run cleanly and still be wrong; checking the data the model sees exposed the bug.
+
+\subsection{Models and training}
+\textbf{Model design.} We chose nano-size models because an alarm must run on every camera, cheaply and in real time, and because a fair comparison should hold model size roughly fixed. \textbf{YOLOv8n}~\cite{yolov8} (3.1\,M parameters, 8.6 GFLOPs) is an anchor-free one-stage detector with a CSP backbone, a feature-pyramid neck and a decoupled head that predicts box edges with Distribution Focal Loss (DFL); overlapping boxes are removed afterwards by non-maximum suppression (NMS). \textbf{YOLO26n}~\cite{yolo26} (2.4\,M parameters, 5.4 GFLOPs) keeps the same backbone--neck--head layout but removes DFL and is trained end-to-end so that it outputs one box per object without NMS. It also adds ProgLoss (progressive loss balancing), STAL (a label assignment that guarantees positive samples for small objects) and the MuSGD optimizer. STAL is relevant here because early smoke is often a small, faint object. Both models are pre-trained on COCO, so the question is which design transfers better to smoke and fire, not which was trained longer.
+
+\textbf{Training setup.} To make the comparison fair, both use identical settings: 50 epochs, early stopping with patience 15, image size 640, batch 16, mixed precision, seed 42, the same splits, on one Tesla T4 GPU in Google Colab. Weights are saved to Google Drive each epoch, so a disconnected session resumes from the last checkpoint. YOLOv8n was trained entirely on Colab's free tier; for YOLO26n the free GPU quota ran out at epoch 48, and the remaining epochs were resumed from the checkpoint on a paid Colab T4 (about 1.3 compute units per hour), so the hardware was identical for both models. If the GPU runs out of memory, training retries with batch 8.
+
+\textbf{Training-time monitoring.} Ultralytics callbacks log the duration of every epoch (training plus validation), peak GPU memory and RAM to a CSV that survives resumes. A final validation pass that Ultralytics runs after training is excluded, so the log counts only real epochs.
+
+\subsection{Software quality and reproducibility}
+The Colab notebooks were converted into a small Python package (data handling, metrics, timing, plots) with command-line scripts for each step: check data, train, evaluate, summarise training time, night test and model comparison. Twenty-one unit tests (pytest) cover the parts that are easy to get wrong without noticing: label parsing, the confusion-matrix orientation (Ultralytics stores it as predicted $\times$ true), metrics checked against hand-computed values, the timing log, the night threshold and the statistics. The tests need no GPU or dataset and run automatically on every push with GitHub Actions. Every random choice uses seed 42.
+
+\subsection{Evaluation}
+\textbf{Box level.} Precision, recall, mAP@0.5 and mAP@0.5:0.95 per class on the test set. The detection confusion matrix is computed at the alarm threshold (confidence 0.25), not at the 0.001 threshold used for mAP, which would count thousands of near-zero-confidence boxes as false alarms.
+
+\textbf{Image level (alarm).} An image is \emph{flagged} if the model draws at least one box with confidence $\geq 0.25$. Comparing with whether the image truly contains smoke or fire gives TP, FP, FN and TN, and
+\begin{equation}
+\text{caught} = \frac{TP}{TP+FN}, \qquad \text{false-alarm rate} = \frac{FP}{FP+TN}.
+\end{equation}
+
+\textbf{Uncertainty and significance.} Each rate is reported with a 95\% Wilson confidence interval, which stays valid for rates near 0 or 1. To test whether the two models differ, we use the exact McNemar test on the same test images: it counts only the images that one model handles correctly and the other does not.
+
+\textbf{Operating curve.} Because every image's highest box confidence is saved, raising the alarm threshold above 0.25 traces the trade-off between fires caught and false alarms without re-running the model. We report the threshold needed to keep false alarms at or below 1\%.
+
+\textbf{Speed.} Pre-processing, inference and post-processing time per image on the T4.
+
+\textbf{Night subset.} D-Fire has no day/night label, so we approximate low light by mean grey level: test images whose average brightness is below 60 (on a 0--255 scale) form the night subset (788 of 4,306 images, 18\%: 399 with smoke, 527 with fire, 229 background). Both models are scored on it with the image-level metrics above.
+
+\section{Results}
+\subsection{YOLOv8n on the test set}
+Table~\ref{tab:v8} gives box-level results. Test mAP@0.5 (0.752) is close to validation (0.766), so the model did not overfit the validation split. Smoke scores higher than fire: fire boxes are often small and numerous, so more of them are missed.
+
+\begin{table}[!t]
+\centering\small
+\caption{YOLOv8n box-level results on 4,306 test images.}
+\label{tab:v8}
+\begin{tabular}{lccccc}
+\toprule
+Class & P & R & F1 & mAP@.5 & mAP@.5:.95 \\
+\midrule
+All & 0.763 & 0.690 & 0.725 & 0.752 & 0.431 \\
+Smoke & 0.806 & 0.770 & 0.788 & 0.815 & 0.501 \\
+Fire & 0.720 & 0.609 & 0.660 & 0.690 & 0.362 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As an alarm (Table~\ref{tab:alarm}), YOLOv8n flags 2,203 of 2,301 smoke or fire images (95.7\%, 95\% CI 94.8--96.5\%) and wrongly flags 56 of 2,005 background images (2.8\%, CI 2.2--3.6\%). Image-level recall is much higher than box-level recall (0.69) because an image often holds several fire boxes and finding one is enough to raise the alarm.
+
+\begin{table}[!t]
+\centering\small
+\caption{YOLOv8n as an alarm (confidence $\geq 0.25$), test set.}
+\label{tab:alarm}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrcc}
+\toprule
+Task & TP & FP & FN & TN & Caught & False alarm \\
+\midrule
+Smoke & 1,949 & 93 & 132 & 2,132 & 93.7\% & 4.2\% \\
+Fire & 1,038 & 50 & 77 & 3,141 & 93.1\% & 1.6\% \\
+\textbf{Any} & \textbf{2,203} & \textbf{56} & \textbf{98} & \textbf{1,949} & \textbf{95.7\%} & \textbf{2.8\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Re-running the evaluation reproduced these numbers exactly. Figure~\ref{fig:pipeline} summarises the pipeline. Figure~\ref{fig:cm} shows the detection confusion matrix at confidence 0.25. Smoke and fire are almost never confused with each other (8 and 13 boxes); the errors are between objects and background: 461 smoke and 932 fire boxes are missed, and most false boxes are extra fire boxes around flames that were labelled as one region or not at all. YOLO26n's matrix has the same shape with fewer errors in every off-diagonal background cell: 439 vs.\ 461 missed smoke boxes, 899 vs.\ 932 missed fire boxes, and 481 vs.\ 621 false smoke boxes (23\% fewer).
+
+\begin{figure}[!t]
+\centering
+\fig{confusion_matrix_test_counts.png}{0.9\columnwidth}
+\caption{YOLOv8n detection confusion matrix on the test set at confidence 0.25 (rows: true class, columns: predicted).}
+\label{fig:cm}
+\end{figure}
+
+\textbf{Training time.} Training took 3.41 hours for 50 epochs, about 4.1 minutes per epoch (3.9 minutes in the last 10 epochs, when mosaic augmentation switches off). Peak GPU memory was 3.2\,GB of 15\,GB. Validation mAP@0.5 was 0.599, 0.700, 0.742, 0.764 and 0.765 at epochs 10--50, levelling off after about epoch 40. The full pipeline takes 3.9\,ms per image on the T4 (about 255 images per second; 2.4\,ms for the network itself), far above real-time video rates.
+
+\begin{figure}[!t]
+\centering
+\fig{curves.png}{\columnwidth}
+\caption{Training curves for YOLOv8n and YOLO26n: validation mAP@0.5 (left) and training box loss (right) per epoch. YOLO26n is ahead from about epoch 5 and both level off after about epoch 40. The loss values are not comparable across models: YOLO26n uses a different box loss (no DFL, ProgLoss), so only the trend within each curve matters.}
+\label{fig:curves}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\fig{operating_curve.png}{0.95\columnwidth}
+\caption{Alarm operating curves: share of smoke or fire images caught versus false-alarm rate as the confidence threshold rises from 0.25 to 0.95. Curves closer to the top left are better. To keep false alarms at or below 1\%, YOLOv8n needs a threshold of 0.45 and then catches 86.6\% of smoke or fire images; YOLO26n needs only 0.40 and catches 91.7\%. Only at very strict settings (below about 0.3\% false alarms) is YOLOv8n slightly ahead.}
+\label{fig:opcurve}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\fig{qualitative.png}{0.72\textwidth}
+\caption{Qualitative comparison on test images. Columns: ground truth, YOLOv8n, YOLO26n (confidence $\geq 0.25$). Rows: a correct daytime detection, a small or faint smoke plume, a low-light scene, and a background image that can trigger a false alarm. Both models detect the daytime fire and smoke (YOLO26n with higher smoke confidence, 0.80 vs.\ 0.59), and both \emph{miss} the tiny distant smoke plume in row 2, the hardest case for early detection. At night, YOLO26n draws one large fire box but misses the small fires and the smoke that YOLOv8n partly finds. In row 4 both place a low-confidence smoke box on a cloud near the horizon, the typical false alarm.}
+\label{fig:qual}
+\end{figure*}
+
+\subsection{YOLOv8n vs.\ YOLO26n}
+Table~\ref{tab:cmp} compares the two models trained under identical settings. YOLO26n is ahead on every box-level metric (mAP@0.5 0.767 vs.\ 0.752; fire 0.708 vs.\ 0.690). As an alarm, both catch a similar share of smoke or fire images (96.2\% vs.\ 95.7\%; the intervals overlap), but YOLO26n raises clearly fewer false alarms: 35 vs.\ 56 of 2,005 background images (1.7\%, CI 1.3--2.4\%, vs.\ 2.8\%, CI 2.2--3.6\%), about 37\% fewer. On the T4 both run at 3.9\,ms per image, so YOLO26n's 24\% fewer parameters and 37\% fewer FLOPs do not make it faster here, though they may help on smaller edge devices, which we did not test. On the same 4,306 images, 52 images were handled correctly only by YOLOv8n and 84 only by YOLO26n (exact McNemar $p=0.0076$), so the difference is statistically significant at the 5\% level. The operating curves (Fig.~\ref{fig:opcurve}) show the same advantage at stricter settings: for at most 1\% false alarms, YOLO26n still catches 91.7\% of smoke or fire images versus 86.6\% for YOLOv8n, and at the default threshold of 0.25 it already stays below 2\%.
+
+\begin{table}[!htb]
+\centering\small
+\caption{YOLOv8n vs.\ YOLO26n, same data and settings (test set; image-level metrics at confidence 0.25).}
+\label{tab:cmp}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+Metric & YOLOv8n & YOLO26n \\
+\midrule
+Parameters / GFLOPs & 3.1\,M / 8.6 & 2.4\,M / 5.4 \\
+mAP@0.5 & 0.752 & \textbf{0.767} \\
+mAP@0.5:0.95 & 0.431 & \textbf{0.442} \\
+Smoke / fire mAP@0.5 & 0.815 / 0.690 & \textbf{0.826} / \textbf{0.708} \\
+Fires caught & 95.7\% & 96.2\% \\
+False-alarm rate & 2.8\% & \textbf{1.7\%} \\
+Night: fires caught & 99.3\% & 99.5\% \\
+Night: false-alarm rate & 3.9\% & \textbf{0.9\%} \\
+Speed (ms/image, T4) & 3.9 & 3.9 \\
+Epochs run / training time & 50 / 3.41\,h & 50 / 3.75\,h \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+
+
+\subsection{Low light}
+On the 788 low-light images, YOLOv8n caught 555 of 559 smoke or fire images (99.3\%), higher than on the full test set, because most dark images show bright, glowing flames (527 contain fire). Its false-alarm rate rose from 2.8\% to 3.9\% (9 of 229 background images), and for smoke from 4.2\% to 7.7\%, consistent with lights, glare and haze being mistaken for smoke or fire in the dark. With only 229 dark background images, however, the night interval (2.1--7.3\%) overlaps the daytime one (2.2--3.6\%), so this rise is suggestive rather than conclusive. YOLO26n caught 556 of 559 (99.5\%) and raised only 2 false alarms (0.9\%, CI 0.2--3.1\%) versus 9 for YOLOv8n, matching its daytime advantage; for smoke alone, however, it missed slightly more (26 vs.\ 20 of 399), so its night advantage is in false alarms, not in catching smoke. Because these dark images mostly show large fires rather than faint early smoke, this result does not show that early smoke can be detected at night.
+
+\section{Discussion and Limitations}
+\textbf{Why false alarms matter.} An alarm that fires too often is ignored, like a car alarm. A 2.8\% false-alarm rate per image is low for a dataset, but a camera sending one image a minute produces 1,440 images a day, so a real deployment needs more: requiring smoke in several consecutive frames, per-camera thresholds, and a human operator who confirms every alert.
+
+\textbf{Dataset gap.} D-Fire mixes many sources and viewpoints, and its test images come from the same sources as its training images. Distant, faint smoke seen from a mountaintop camera is harder, so accuracy on a new camera network will likely be lower. The night subset is a brightness proxy, not a true day/night label.
+
+\textbf{One run per model.} Each model was trained once (seed 42) because of the compute budget, so run-to-run variation is not measured; the confidence intervals cover sampling of test images, not training randomness.
+
+\textbf{Single images.} Our models look at one image at a time. Smoke is easier to recognise by how it moves and grows; sequence models such as SmokeyNet~\cite{dewangan2022figlib} use this.
+
+\section{Reflection}
+\textbf{What went wrong, and what it taught us.} Three problems shaped this project. (1) The first pilot ``worked'' but learned nothing (mAP 0.0007) because of a sampling bug (Sec.~3.2); we learned to inspect what the model actually receives, not just whether the code runs. (2) During the comparison, both models produced \emph{identical} night-test numbers. Identical results from two different networks are implausible, so we traced the cause: a file search matched the YOLO26n weights for both models. Re-running with explicit paths fixed it. Both bugs were caught by sanity checks, not by error messages. This is why the repository now includes unit tests and prints which weights each step uses. (3) The free GPU quota ran out at epoch 48 of 50; saving a checkpoint every epoch to Google Drive meant only three epochs had to be repeated.
+
+\textbf{What we would do differently.} We would fix the evaluation plan (test set, alarm definition, statistics) \emph{before} training, train each model with several seeds, and collect a real night and thermal test set early rather than approximating night by brightness. The biggest lesson is that a credible result needs more than a high score: a fair comparison, honest uncertainty, and checks that the pipeline measures what we think it measures.
+
+\section{Conclusion}
+A nano-size YOLO detector trained in under four hours on a single Colab T4 GPU catches 95.7\% of smoke or fire images in the D-Fire test set with a 2.8\% false-alarm rate, at about 4\,ms per image. This makes it a realistic first filter for existing wildfire cameras, pointing operators to the few images that need a human look. Under identical settings, the newer YOLO26n is smaller, equally fast on the T4 and raises about a third fewer false alarms (1.7\% vs.\ 2.8\%; 2 vs.\ 9 at night) while catching a similar share of fires, which makes it the better choice for an alarm that people must trust. The next steps are (1) testing on FIgLib camera sequences to measure how many minutes after smoke appears the model raises an alarm, (2) comparing a transformer detector such as RF-DETR, and (3) adding thermal imagery for night-time detection.
+
+\section*{Code and Data Availability}
+All code, the notebooks, trained-model instructions and result files are at \url{https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection}. D-Fire is publicly available~\cite{dfire}.
+
+\small
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0pt}
+
+\bibitem{globalnews2026}
+Global News, ``Okanagan wildfires: evacuations,'' Aug.~14, 2026. [Online].
+
+\bibitem{dfire}
+P.~V.~A.~B. de~Ven\^ancio, A.~C. Lisboa, and A.~V. Barbosa, ``An automatic fire detection system based on deep convolutional neural networks for low-power, resource-constrained devices,'' \emph{Neural Computing and Applications}, vol.~34, pp.~15349--15368, 2022.
+
+\bibitem{redmon2016yolo}
+J.~Redmon, S.~Divvala, R.~Girshick, and A.~Farhadi, ``You only look once: Unified, real-time object detection,'' in \emph{Proc. IEEE CVPR}, 2016, pp.~779--788.
+
+\bibitem{yolov8}
+G.~Jocher, A.~Chaurasia, and J.~Qiu, ``Ultralytics YOLOv8,'' 2023. [Online]. Available: \url{https://github.com/ultralytics/ultralytics}
+
+\bibitem{yolo26}
+Ultralytics, ``YOLO26,'' Ultralytics documentation, 2026. [Online]. Available: \url{https://docs.ultralytics.com}
+
+\bibitem{carion2020detr}
+N.~Carion, F.~Massa, G.~Synnaeve, N.~Usunier, A.~Kirillov, and S.~Zagoruyko, ``End-to-end object detection with transformers,'' in \emph{Proc. ECCV}, 2020.
+
+\bibitem{zhao2024rtdetr}
+Y.~Zhao \emph{et al.}, ``DETRs beat YOLOs on real-time object detection,'' in \emph{Proc. IEEE/CVF CVPR}, 2024.
+
+\bibitem{robinson2025rfdetr}
+I.~Robinson, P.~Robicheaux, M.~Popov, D.~Ramanan, and N.~Peri, ``RF-DETR: Neural architecture search for real-time detection transformers,'' arXiv:2511.09554, 2025.
+
+\bibitem{dewangan2022figlib}
+A.~Dewangan \emph{et al.}, ``FIgLib \& SmokeyNet: Dataset and deep learning model for real-time wildland fire smoke detection,'' \emph{Remote Sensing}, vol.~14, no.~4, 2022.
+
+\bibitem{lostanlen2024pyronear}
+M.~Lostanlen \emph{et al.}, ``Scrapping the web for early wildfire detection: A new annotated dataset of images and videos of smoke plumes in-the-wild,'' arXiv:2402.05349, 2024.
+
+\bibitem{choi2026scenario}
+S.~Choi, S.~Lee, H.~Bang, Y.~Song, and H.~Jung, ``Scenario-wise comparative evaluation of lightweight YOLO models for flame and smoke detection,'' \emph{Fire}, vol.~9, no.~11, art.~500, 2026.
+
+\bibitem{shan2026fsd}
+D.~Shan, Z.~Qiu, C.~Ferran, X.~Tong, and D.~Liu, ``FSD-YOLO26: A fire and smoke detection method based on YOLO26 for forest wildfire detection,'' \emph{Sensors}, vol.~26, no.~22, art.~7139, 2026.
+
+\bibitem{hopkins2024flame3}
+B.~Hopkins \emph{et al.}, ``FLAME 3 dataset: Unleashing the power of radiometric thermal UAV imagery for wildfire management,'' arXiv:2412.02831, 2024.
+
+\end{thebibliography}
+\end{document}

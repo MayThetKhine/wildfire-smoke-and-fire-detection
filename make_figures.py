@@ -71,6 +71,29 @@ def grid(rows, gap=6):
     return np.vstack(out[:-1])
 
 
+def label_cell(text, h=TILE_H, w=150):
+    """White cell with a model name, for the left column of the paper-style grid."""
+    cell = np.full((h, w, 3), 255, np.uint8)
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_DUPLEX, 0.75, 1)
+    cv2.putText(cell, text, ((w - tw) // 2, (h + th) // 2), cv2.FONT_HERSHEY_DUPLEX, 0.75, (30, 30, 30), 1, cv2.LINE_AA)
+    return cell
+
+
+def qualitative_rows(models, picks, conf, out, gap=6):
+    """Paper-style grid: one row per model, one column per test image (like Choi et al., Fig. 5)."""
+    rows = []
+    for name, model in models.items():
+        cells = [label_cell({"yolov8n": "YOLOv8n", "yolo26n": "YOLO26n"}.get(name, name))]
+        for title, img in picks:
+            boxes, scores = predict_boxes(model, img, conf)
+            cells += [np.full((TILE_H, gap, 3), 255, np.uint8), tile(img, boxes, title, scores)]
+        rows.append(np.hstack(cells))
+    out_img = rows[0]
+    for r in rows[1:]:
+        out_img = np.vstack([out_img, np.full((gap, r.shape[1], 3), 255, np.uint8), r])
+    cv2.imwrite(str(out), out_img)
+
+
 def predict_boxes(model, img_path, conf):
     r = model.predict(str(img_path), conf=conf, verbose=False)[0]
     h, w = r.orig_shape
@@ -183,8 +206,9 @@ def main():
     samples_figure(images_dir, args.night_csv, out / "samples.png")
     print("saved samples.png")
 
+    picks = pick_examples(args.pred_csv, args.night_csv, images_dir)
     rows = []
-    for title, img in pick_examples(args.pred_csv, args.night_csv, images_dir):
+    for title, img in picks:
         row = [tile(img, read_boxes(img), f"{title}: ground truth")]
         for name, model in models.items():
             boxes, scores = predict_boxes(model, img, args.conf)
@@ -192,6 +216,10 @@ def main():
         rows.append(row)
     cv2.imwrite(str(out / "qualitative.png"), grid(rows))
     print("saved qualitative.png")
+    short = {"Correct detection (day)": "Daylight", "Faint / small smoke": "Faint smoke",
+             "Low light": "Low light", "Background: possible false alarm": "No fire (false alarm?)"}
+    qualitative_rows(models, [(short[t], i) for t, i in picks[:3]], args.conf, out / "qualitative_rows.png")
+    print("saved qualitative_rows.png")
 
     if args.runs:
         curves_figure(dict(r.split("=", 1) for r in args.runs), out / "curves.png")
