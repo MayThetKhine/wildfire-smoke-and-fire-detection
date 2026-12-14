@@ -130,7 +130,6 @@ python analysis.py --out results/analysis \
 ## 8. Limitations and next steps
 
 - Test images come from the same sources as training images, so a new camera network will likely score lower.
-- One training run per model (seed 42); the intervals cover test sampling, not training randomness.
 - "Night" is a brightness proxy, and dark images mostly show bright flames, not faint night smoke.
 - Single images only; smoke motion across frames isn't used.
 - **Next:** test on real camera sequences (FIgLib) to measure minutes-to-alarm, compare a transformer detector (RF-DETR), add thermal images for night, and try several seeds.
