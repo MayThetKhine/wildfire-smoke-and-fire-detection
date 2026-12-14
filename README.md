@@ -2,11 +2,13 @@
 
 [![tests](https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection/actions/workflows/tests.yml/badge.svg)](https://github.com/MayThetKhine/wildfire-smoke-and-fire-detection/actions/workflows/tests.yml)
 
-Can a small object detector, trained on one cloud GPU, act as a reliable **first-look alarm** for wildfire cameras? This project trains and fairly compares two nano-size YOLO models on the D-Fire dataset (21,527 images), and tests them as an alarm, in low light and with proper statistics.
+**Why I built this.** I'm from Myanmar, where we rarely heard about wildfires. I moved to Canada in January 2026, and in my first summer in the Okanagan Valley I received my first wildfire alert. That summer, the [Bradley Creek fire](https://www.cp24.com/news/canada/2026/08/05/it-looked-like-a-war-zone-okanagan-chief-describes-devastation-after-bc-wildfire/) near Vernon destroyed about 230 homes, and the [Bald Range fire](https://en.wikipedia.org/wiki/Bald_Range_fire) burned 5,000 hectares within three hours of being noticed. British Columbia is [expanding its smoke-detection camera network](https://news.gov.bc.ca/releases/2025FOR0024-000562), but no one can watch every camera, every minute. I wanted to know if a small AI model could take that first look.
 
-**May Thet Khine** · Self-defined Project, ENGR 501: Deep and Reinforcement Learning for Engineers · School of Engineering, The University of British Columbia
+**What this project does.** It trains and fairly compares two nano-size YOLO models on the D-Fire dataset (21,527 images), and tests them as a smoke and fire alarm: overall, in low light, and with proper statistics.
 
-📄 [Technical report (PDF)](report/Wildfire_Technical_Report_May_Thet_Khine.pdf) · 📓 [Comparison notebook](notebooks/03_yolo26_comparison.ipynb)
+*Self-defined project for ENGR 501: Deep and Reinforcement Learning for Engineers, The University of British Columbia, by May Thet Khine.*
+
+[Technical report (PDF)](report/Wildfire_Technical_Report_May_Thet_Khine.pdf) · [Comparison notebook](notebooks/03_yolo26_comparison.ipynb)
 
 ## Key results
 
